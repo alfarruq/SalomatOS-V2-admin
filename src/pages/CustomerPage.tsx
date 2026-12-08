@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom'
 import { ApiError, api } from '../lib/api'
 import { generatePassword } from '../lib/password'
 import { day, money } from '../lib/format'
-import type { Contract, Organization, Usage } from '../lib/types'
+import type { Contract, Organization, Owner, Usage } from '../lib/types'
 import { Login, Password } from '../credential'
 import { Badge, Button, Card, Facts, Failed, Field, Loading } from '../ui'
 import { PaymentForm } from './PaymentForm'
@@ -66,6 +66,59 @@ function ContractCard({ org }: { org: Organization }) {
   )
 }
 
+const ownerErrors: Record<string, string> = {
+  duplicate: 'Bu login band.',
+  shared: "Bu login boshqa mijozda ham bor, bu yerdan o'zgartirib bo'lmaydi.",
+  invalid: "Noto'g'ri qiymat.",
+}
+
+function OwnerEditForm({ orgId, owner, onDone }: { orgId: string; owner: Owner; onDone: () => void }) {
+  const queryClient = useQueryClient()
+  const [username, setUsername] = useState(owner.username)
+  const [fullName, setFullName] = useState(owner.full_name)
+  const save = useMutation({
+    mutationFn: () =>
+      api(`/organizations/${orgId}/update-owner/`, {
+        method: 'POST',
+        body: { owner: owner.id, username: username.trim(), full_name: fullName.trim() },
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries()
+      onDone()
+    },
+    retry: false,
+  })
+  const errors = save.error instanceof ApiError ? save.error.fieldErrors : {}
+  const message = (key: string) => (errors[key] ? (ownerErrors[errors[key]] ?? errors[key]) : undefined)
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate()
+      }}
+    >
+      <Field label="Ism" value={fullName} onChange={(e) => setFullName(e.target.value)} error={message('full_name')} />
+      <Field
+        label="Login"
+        value={username}
+        autoCapitalize="off"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setUsername(e.target.value)}
+        error={message('username') ?? message('owner')}
+      />
+      <Button tone="primary" type="submit" disabled={!username.trim() || !fullName.trim() || save.isPending}>
+        Saqlash
+      </Button>
+      <Button type="button" onClick={onDone}>
+        Bekor qilish
+      </Button>
+      {save.isError && !Object.keys(errors).length && <span className="text-sm text-danger">Saqlanmadi.</span>}
+    </form>
+  )
+}
+
 function UsageCard({ id }: { id: string }) {
   const query = useQuery({ queryKey: ['usage', id], queryFn: () => api<Usage>(`/organizations/${id}/usage/`) })
   if (query.isPending) return <Loading />
@@ -94,6 +147,7 @@ export function CustomerPage() {
   const [paying, setPaying] = useState(false)
   const [branch, setBranch] = useState('')
   const [branchError, setBranchError] = useState<string>()
+  const [editingOwner, setEditingOwner] = useState<string>()
 
   const query = useQuery({ queryKey: ['organization', id], queryFn: () => api<Organization>(`/organizations/${id}/`) })
   const refresh = () => void queryClient.invalidateQueries()
@@ -160,8 +214,10 @@ export function CustomerPage() {
               <span className="text-text-secondary sm:min-w-40">{owner.full_name}</span>
               <Login value={owner.username} />
               <Password value={owner.password} />
+              <Button className="sm:ml-auto" onClick={() => setEditingOwner(editingOwner === owner.id ? undefined : owner.id)}>
+                Login va ismni o'zgartirish
+              </Button>
               <Button
-                className="sm:ml-auto"
                 onClick={() => {
                   const password = window.prompt(
                     "Yangi parol (eskisi ishlamaydi). Bo'sh qoldirsangiz o'zi yaratiladi:",
@@ -172,6 +228,11 @@ export function CustomerPage() {
               >
                 Parolni almashtirish
               </Button>
+              {editingOwner === owner.id && (
+                <div className="w-full">
+                  <OwnerEditForm orgId={id} owner={owner} onDone={() => setEditingOwner(undefined)} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
